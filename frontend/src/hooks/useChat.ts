@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import type { ChatMessage, Source } from "../types";
-import { sendMessage } from "../api/client";
+import { streamMessage } from "../api/client";
 
 export interface AssistantMeta {
   confidence?: "high" | "medium" | "low";
@@ -34,25 +34,40 @@ export function useChat(collectionName: string) {
       const history: ChatMessage[] = messages.map(({ role, content }) => ({ role, content }));
 
       try {
-        const response = await sendMessage(text, history, collectionName);
-        setMessages((prev) => [
-          ...prev.slice(0, -1),
-          {
-            role: "assistant",
-            content: response.answer,
-            sources: response.sources,
-            meta: {
-              confidence: response.confidence,
-              faithfulness_score: response.faithfulness_score,
-              is_non_answer: response.is_non_answer,
-              flags: response.flags,
-            },
-          },
-        ]);
+        for await (const event of streamMessage(text, history, collectionName)) {
+          if (event.type === "sources") {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              return [...prev.slice(0, -1), { ...last, sources: event.sources }];
+            });
+          } else if (event.type === "token") {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              return [...prev.slice(0, -1), { ...last, content: last.content + event.token }];
+            });
+          } else if (event.type === "meta") {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              return [...prev.slice(0, -1), {
+                ...last,
+                isLoading: false,
+                meta: {
+                  confidence: event.confidence,
+                  faithfulness_score: event.faithfulness_score,
+                  is_non_answer: event.is_non_answer,
+                  flags: event.flags,
+                },
+              }];
+            });
+          } else if (event.type === "done") {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              return [...prev.slice(0, -1), { ...last, isLoading: false }];
+            });
+          }
+        }
       } catch (err: unknown) {
-        const message =
-          (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-          "Something went wrong. Please try again.";
+        const message = (err as Error).message || "Something went wrong. Please try again.";
         setError(message);
         setMessages((prev) => prev.slice(0, -1));
       } finally {

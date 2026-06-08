@@ -41,6 +41,39 @@ def build_context_block(sources: list[dict]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+def ask_stream(query: str, sources: list[dict], history: list[ChatMessage]):
+    """Yields text tokens from a streaming Claude response."""
+    client = get_client()
+    context = build_context_block(sources)
+
+    messages = []
+    for msg in history[-10:]:
+        messages.append({"role": msg.role, "content": msg.content})
+
+    user_content = f"Context from documents:\n\n{context}\n\n---\n\nQuestion: {query}"
+    messages.append({"role": "user", "content": user_content})
+
+    start = time.perf_counter()
+
+    with client.messages.stream(
+        model=settings.claude_model,
+        max_tokens=settings.max_tokens,
+        system=SYSTEM_PROMPT,
+        messages=messages,
+    ) as stream:
+        for text in stream.text_stream:
+            yield text
+        final = stream.get_final_message()
+
+    latency_ms = round((time.perf_counter() - start) * 1000)
+    log_event(logger, "llm_call_stream",
+              model=settings.claude_model,
+              input_tokens=final.usage.input_tokens,
+              output_tokens=final.usage.output_tokens,
+              latency_ms=latency_ms,
+              sources_used=len(sources))
+
+
 def ask(query: str, sources: list[dict], history: list[ChatMessage]) -> str:
     client = get_client()
     context = build_context_block(sources)

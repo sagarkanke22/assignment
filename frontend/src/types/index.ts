@@ -37,3 +37,9 @@ export interface CollectionInfo {
   document_count: number;
   documents: string[];
 }
+
+export type StreamEvent =
+  | { type: "sources"; sources: Source[] }
+  | { type: "token"; token: string }
+  | { type: "meta"; confidence: "high" | "medium" | "low"; faithfulness_score: number; is_non_answer: boolean; flags: string[] }
+  | { type: "done" };
