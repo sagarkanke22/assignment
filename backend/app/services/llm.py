@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Optional
 import anthropic
@@ -79,7 +80,17 @@ def suggest_questions(text_sample: str) -> list[str]:
         system=SUGGEST_PROMPT,
         messages=[{"role": "user", "content": f"Document excerpt:\n\n{text_sample[:3000]}"}],
     )
+    raw = response.content[0].text.strip()
+    # Strip markdown code fences if present: ```json\n[...]\n```
+    if raw.startswith("```"):
+        raw = re.sub(r"^```[a-z]*\n?", "", raw)
+        raw = re.sub(r"\n?```$", "", raw)
     try:
-        return json.loads(response.content[0].text)
+        result = json.loads(raw.strip())
+        if isinstance(result, list):
+            return [str(q) for q in result[:3]]
     except Exception:
-        return []
+        log_event(logger, "suggest_questions_parse_failed", raw=raw[:100])
+    return []
+
+

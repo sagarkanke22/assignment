@@ -34,17 +34,14 @@ async def upload_document(
         raise HTTPException(status_code=400, detail="File too large (max 50 MB)")
 
     try:
-        text = extract_text(contents, filename)
+        result = extract_text(contents, filename)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    if not text.strip():
+    if not result.text.strip():
         raise HTTPException(status_code=400, detail="No extractable text found in document")
 
-    chunks, metadatas, ids = chunk_text(text, filename)
-
-    # Detect whether OCR was actually used (all-image PDFs produce metadata with no
-    # embedded text, so their chunks are shorter on average)
+    chunks, metadatas, ids = chunk_text(result.text, filename)
     strategy_used = metadatas[0].get("strategy", "unknown") if metadatas else "unknown"
     add_chunks(collection_name, chunks, metadatas, ids)
 
@@ -52,7 +49,8 @@ async def upload_document(
               filename=filename,
               collection=collection_name,
               chunks=len(chunks),
-              strategy=strategy_used)
+              strategy=strategy_used,
+              ocr_used=result.ocr_used)
 
     return DocumentInfo(
         id=ids[0],
@@ -60,6 +58,7 @@ async def upload_document(
         chunk_count=len(chunks),
         collection_name=collection_name,
         chunking_strategy=strategy_used,
+        ocr_used=result.ocr_used,
     )
 
 

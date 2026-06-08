@@ -11,6 +11,7 @@ Chunking strategies
 import io
 import re
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -28,34 +29,44 @@ PDF_EXTENSION    = ".pdf"
 ALL_EXTENSIONS   = {PDF_EXTENSION} | TEXT_EXTENSIONS | IMAGE_EXTENSIONS
 
 
+@dataclass
+class ExtractionResult:
+    text: str
+    ocr_used: bool
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # TEXT EXTRACTION
 # ══════════════════════════════════════════════════════════════════════════════
 
-def extract_text(file_bytes: bytes, filename: str) -> str:
+def extract_text(file_bytes: bytes, filename: str) -> ExtractionResult:
     ext = Path(filename).suffix.lower()
+    ocr_used = False
 
     if ext == PDF_EXTENSION:
-        text = _extract_pdf(file_bytes)
+        text, ocr_used = _extract_pdf(file_bytes)
     elif ext in TEXT_EXTENSIONS:
         text = file_bytes.decode("utf-8", errors="replace")
     elif ext in IMAGE_EXTENSIONS:
         text = _ocr_image_bytes(file_bytes)
+        ocr_used = True
     else:
         raise ValueError(f"Unsupported file type: {ext!r}. Allowed: {sorted(ALL_EXTENSIONS)}")
 
     log_event(logger, "text_extracted",
               filename=filename,
               file_size_kb=round(len(file_bytes) / 1024, 1),
-              char_count=len(text))
-    return text
+              char_count=len(text),
+              ocr_used=ocr_used)
+    return ExtractionResult(text=text, ocr_used=ocr_used)
 
 
-def _extract_pdf(file_bytes: bytes) -> str:
+def _extract_pdf(file_bytes: bytes) -> tuple[str, bool]:
     """
     Extract text from a PDF using PyMuPDF.
     Pages with fewer than `ocr_min_chars_per_page` characters are treated as
     scanned images and re-processed with Tesseract OCR (if available).
+    Returns (text, ocr_was_used).
     """
     import fitz  # PyMuPDF
 
@@ -80,7 +91,7 @@ def _extract_pdf(file_bytes: bytes) -> str:
     if ocr_pages:
         log_event(logger, "ocr_applied", ocr_pages=ocr_pages, total_pages=len(pages))
 
-    return "\n\n".join(pages)
+    return "\n\n".join(pages), ocr_pages > 0
 
 
 def _ocr_pdf_page(page) -> str:
@@ -209,16 +220,26 @@ def _chunk_semantic(text: str) -> list[str]:
     breakpoints = _find_breakpoints(distances, settings.semantic_breakpoint_threshold)
 
     # Merge sentences into chunks at each breakpoint
-    chunks: list[str] = []
+    raw_chunks: list[str] = []
     start = 0
     for bp in breakpoints:
         chunk = " ".join(sentences[start : bp + 1]).strip()
         if chunk:
-            chunks.append(chunk)
+            raw_chunks.append(chunk)
         start = bp + 1
     tail = " ".join(sentences[start:]).strip()
     if tail:
-        chunks.append(tail)
+        raw_chunks.append(tail)
+
+    # Merge micro-chunks (< 200 chars) into their neighbour to avoid
+    # single-sentence chunks that are too small for useful retrieval
+    MIN_CHUNK_CHARS = 200
+    chunks: list[str] = []
+    for chunk in raw_chunks:
+        if chunks and len(chunk) < MIN_CHUNK_CHARS:
+            chunks[-1] = chunks[-1] + " " + chunk
+        else:
+            chunks.append(chunk)
 
     return chunks if chunks else _chunk_recursive(text)
 

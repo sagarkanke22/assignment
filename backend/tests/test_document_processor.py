@@ -9,19 +9,20 @@ from app.services.document_processor import extract_text, chunk_text
 class TestExtractText:
     def test_txt_extraction(self):
         content = b"Hello, this is a plain text document."
-        text = extract_text(content, "sample.txt")
-        assert "Hello" in text
-        assert len(text) > 0
+        result = extract_text(content, "sample.txt")
+        assert "Hello" in result.text
+        assert len(result.text) > 0
+        assert result.ocr_used is False
 
     def test_md_extraction(self):
         content = b"# Title\n\nSome markdown content here."
-        text = extract_text(content, "README.md")
-        assert "Title" in text
+        result = extract_text(content, "README.md")
+        assert "Title" in result.text
 
     def test_rst_extraction(self):
         content = b"Section\n=======\n\nSome RST content."
-        text = extract_text(content, "doc.rst")
-        assert "Section" in text
+        result = extract_text(content, "doc.rst")
+        assert "Section" in result.text
 
     def test_unsupported_extension_raises(self):
         with pytest.raises(ValueError, match="Unsupported"):
@@ -30,9 +31,9 @@ class TestExtractText:
     def test_utf8_decoding_with_errors(self):
         # Invalid UTF-8 bytes should not crash — replaced with replacement chars
         bad_bytes = b"Valid text \xff\xfe more text"
-        text = extract_text(bad_bytes, "file.txt")
-        assert "Valid text" in text
-        assert "more text" in text
+        result = extract_text(bad_bytes, "file.txt")
+        assert "Valid text" in result.text
+        assert "more text" in result.text
 
 
 class TestChunkText:
